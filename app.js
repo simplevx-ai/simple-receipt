@@ -4,7 +4,7 @@
  */
 'use strict';
 
-const APP_VERSION = '1.3.9';
+const APP_VERSION = '1.3.10';
 const METHODS = ['계좌이체', '현금', '카드', '기타'];
 const BACKUP_STORES = ['receipts', 'customers', 'items', 'settings'];
 
@@ -235,7 +235,7 @@ async function viewEdit(id, copyFrom) {
   const showSeal = () => { const s = seals.find((x) => x.id === $('#e_seal').value); $('#e_sealimg').src = s ? s.img : ''; $('#e_sealimg').style.visibility = s ? 'visible' : 'hidden'; };
   $('#e_seal').onchange = showSeal; showSeal();
 
-  $('#e_save').onclick = async () => {
+  const saveIt = async () => {
     readLines();
     const its = lines.filter((l) => l.name && (+l.qty || 0) * (+l.price || 0) > 0).map((l) => ({ name: l.name.trim(), qty: +l.qty, unit: (l.unit || '').trim(), price: +l.price, ...(l.itemId ? { itemId: l.itemId } : {}) }));
     if (!its.length) { toast('품목 이름·수량·단가를 넣어 주세요'); return; }
@@ -261,8 +261,11 @@ async function viewEdit(id, copyFrom) {
     }
     for (const l of its) if (l.itemId) { const it = await DB.get('items', l.itemId); if (it) await DB.put('items', { ...it, used: (it.used || 0) + 1 }); }
     toast('저장했습니다');
-    location.replace(`#/r/${out.id}`);
+    location.replace(`#/r/${out.id}`); return true;
   };
+  // 느린 폰에서 두 번 눌러도 한 장만 저장
+  const sv = $('#e_save');
+  sv.onclick = async () => { sv.disabled = true; let ok = false; try { ok = await saveIt(); } catch (e) { alert('저장하지 못했습니다. 다시 눌러 주세요: ' + e.message); } if (!ok) sv.disabled = false; };
 }
 
 /* ───────── 보낸 기록 ───────── */
@@ -318,9 +321,11 @@ async function viewReceipt(id) {
     <div class="row"><a class="btn block" href="#/edit/${r.id}">✏️ 고치기</a><a class="btn block" href="#/copy/${r.id}">📄 복사해서 새로</a><button class="btn block danger" id="v_del" type="button">🗑 삭제</button></div>
     <div class="card" style="margin-top:12px"><div id="v_log">${logCard(r.log || [])}</div><a href="#/sent" class="muted" style="font-size:13px">📜 전체 보낸 기록 보기 ›</a></div>`;
 
+  const img = $('#v_img');
   const blob = await receiptBlob(r);
+  if (!img.isConnected) return; // 그림을 만드는 사이 다른 화면으로 갔으면 그 화면을 건드리지 않는다
   const url = URL.createObjectURL(blob);
-  $('#v_img').src = url;
+  img.src = url;
   const file = new File([blob], `영수증-${r.no}.png`, { type: 'image/png' });
   const text = receiptText(r, b);
   const subject = `[영수증] ${b.name || ''} No.${r.no}`.replace(/\s+/g, ' ').trim();
@@ -426,8 +431,11 @@ async function viewReceipt(id) {
   if ($('#v_pay')) $('#v_pay').onclick = async () => {
     const amt = Number($('#v_amt').value || left);
     if (!amt) { toast('금액을 넣어 주세요'); return; }
-    const rr = await DB.get('receipts', id);
-    await DB.put('receipts', { ...rr, payments: [...(rr.payments || []), { id: uid(), amount: amt, date: todayStr(), method: $('#v_method').value }], updatedAt: nowISO() });
+    $('#v_pay').disabled = true; // 두 번 눌러 입금이 두 번 적히지 않게
+    try {
+      const rr = await DB.get('receipts', id);
+      await DB.put('receipts', { ...rr, payments: [...(rr.payments || []), { id: uid(), amount: amt, date: todayStr(), method: $('#v_method').value }], updatedAt: nowISO() });
+    } catch (e) { if ($('#v_pay')) $('#v_pay').disabled = false; toast('저장하지 못했습니다. 다시 눌러 주세요'); return; }
     toast(`${won(amt)} 입금 기록`); render();
   };
   view().querySelectorAll('[data-delpay]').forEach((bt) => { bt.onclick = async () => {
